@@ -4,6 +4,7 @@ const NEXT: Readonly<Record<string, readonly OperableStatus[]>> = {
   CREATED: ['IN_REVIEW'],
   REOPENED: ['IN_REVIEW'],
   IN_REVIEW: ['RETURNED', 'RESOLVED', 'DERIVED'],
+  DERIVED: ['IN_REVIEW', 'RESOLVED', 'RETURNED'],
 };
 
 export const nextStatuses = (current: string): readonly OperableStatus[] => NEXT[current] ?? [];

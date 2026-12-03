@@ -4,6 +4,7 @@ import * as argon2 from 'argon2';
 import { FIXED_ROLES, type FixedRole } from '../domain/access-policy.js';
 import { requiresMfa } from '../domain/privileged-mfa.js';
 import { normalizeInstitutionalEmail } from '../domain/institutional-email.js';
+import { sameTicketsAccount } from '../domain/tickets-account-identity.js';
 import { normalizeUserAccount, temporaryPassword, UserAccountRuleError, type NormalizedUserAccount } from '../domain/user-account.js';
 import { AuditLogService } from './audit-log.service.js';
 import { SessionControl } from './session-control.js';
@@ -599,9 +600,15 @@ export class UserDirectoryService {
 
     const existing = await this.prisma.user.findFirst({
       where: { deletedAt: null, email: { equals: email, mode: 'insensitive' } },
-      select: { id: true },
+      select: {
+        id: true,
+        profile: { select: { documentNumber: true, firstName: true, paternalLastName: true, maternalLastName: true } },
+      },
     });
     if (existing) {
+      if (!sameTicketsAccount(existing.profile, { documentNumber: input.documentNumber, fullName: input.fullName })) {
+        throw new BadRequestException('Ese correo ya pertenece a otra persona. El DNI y los nombres deben coincidir con la cuenta existente.');
+      }
       await this.grantTicketsRoles(existing.id, roleRows.map((role) => role.id));
       return { userId: existing.id, created: false, username: email };
     }

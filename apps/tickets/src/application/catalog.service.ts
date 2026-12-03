@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 
 import { accessFromMemberships } from '../domain/membership-access.js';
+import { samePersonIdentity } from '../domain/person-identity.js';
 import { TicketsPrismaService } from '../infrastructure/persistence/tickets-prisma.service.js';
 import type { AddPriorityActivityDto, SaveAreaDto, SaveCategoryDto, SaveMemberDto } from '../interfaces/http/dto/catalog.dto.js';
 import { AccountProvisionClient } from './account-provision.client.js';
@@ -121,6 +122,7 @@ export class CatalogService {
     if (!/^\d{8}$/u.test(dto.managerDocument)) throw new BadRequestException('El DNI del responsable debe tener 8 dígitos.');
     if (dto.managerName.trim().length < 3) throw new BadRequestException('Escribe el nombre del responsable.');
     if (id) await this.requireArea(id);
+    await this.assertSamePerson(dto.managerEmail, dto.managerName, dto.managerDocument);
     const codeOwner = await this.prisma.area.findUnique({ where: { code: dto.code } });
     if (codeOwner && codeOwner.id !== id) throw new BadRequestException('Ya existe un área con esas siglas.');
     const account = await this.accounts.provision({
@@ -208,6 +210,10 @@ export class CatalogService {
     const emailOwner = await this.prisma.teamMember.findFirst({
       where: { email: { equals: dto.email, mode: 'insensitive' }, ...(id ? { id: { not: id } } : {}) },
     });
+    if (emailOwner && !samePersonIdentity(emailOwner, dto)) {
+      throw new BadRequestException('Ese correo ya pertenece a otra persona. El DNI y los nombres deben coincidir con la cuenta existente.');
+    }
+    await this.assertSamePerson(dto.email, dto.fullName, dto.document);
     if (documentOwner && documentOwner.id !== (id ?? emailOwner?.id)) throw new BadRequestException('Ese DNI ya está registrado en el equipo.');
     if (id && emailOwner) throw new BadRequestException('Ese correo ya está registrado en el equipo.');
     const account = await this.accounts.provision({
@@ -275,6 +281,19 @@ export class CatalogService {
     const activity = await this.prisma.priorityActivity.findUnique({ where: { id } });
     if (!activity) throw new NotFoundException('No encontramos la actividad.');
     await this.prisma.priorityActivity.delete({ where: { id } });
+  }
+
+  private async assertSamePerson(email: string, fullName: string, document: string): Promise<void> {
+    const incoming = { fullName, document };
+    const [area, membership] = await Promise.all([
+      this.prisma.area.findFirst({ where: { managerEmail: { equals: email, mode: 'insensitive' } } }),
+      this.prisma.areaMembership.findFirst({ where: { email: { equals: email, mode: 'insensitive' } } }),
+    ]);
+    const mismatch = (area && !samePersonIdentity({ fullName: area.managerName, document: area.managerDocument }, incoming))
+      || (membership && !samePersonIdentity(membership, incoming));
+    if (mismatch) {
+      throw new BadRequestException('Ese correo ya pertenece a otra persona. El DNI y los nombres deben coincidir con la cuenta existente.');
+    }
   }
 
   private async requireArea(id: string) {

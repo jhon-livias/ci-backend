@@ -10,7 +10,7 @@ export class SaveAreaDto {
   parentId?: string | null;
   @trim() @IsString() @Matches(/^[A-Z]{2,6}$/u, { message: 'Las siglas del área deben tener entre 2 y 6 letras.' })
   code!: string;
-  @trim() @IsString() @Length(3, 160, { message: 'El nombre del área debe tener al menos 3 caracteres.' }) name!: string;
+  @trim() @IsString() @Length(3, 80, { message: 'El nombre del área debe tener entre 3 y 80 caracteres.' }) name!: string;
   @trim() @IsString() @MaxLength(400, { message: 'La responsabilidad es demasiado larga.' }) responsibility!: string;
   @trim() @IsString() @Length(3, 160, { message: 'Escribe el nombre del responsable.' }) managerName!: string;
   @trim() @IsString() @Matches(/^\d{8}$/u, { message: 'El DNI del responsable debe tener 8 dígitos.' }) managerDocument!: string;

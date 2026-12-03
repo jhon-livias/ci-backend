@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 
+import { decodeAttachment, MAX_TOTAL_ATTACHMENT_BYTES, type StoredAttachment } from '../domain/attachment-policy.js';
 import { canOperateArea, decideCreate, ticketScope, type MembershipArea } from '../domain/membership-access.js';
 import { canReopenTicket } from '../domain/reopen-policy.js';
 import { statusChangeError } from '../domain/status-transition.js';
@@ -7,7 +8,7 @@ import { formatTicketCode, ticketCodePrefix } from '../domain/ticket-code.js';
 import { TicketsPrismaService } from '../infrastructure/persistence/tickets-prisma.service.js';
 import type { TicketStatus } from '../infrastructure/persistence/generated/client.js';
 import type { TicketsActor } from '../interfaces/http/tickets-session.js';
-import type { ChangeTicketStatusDto, CreateExternalTicketDto, CreateInternalTicketDto, UpdateInternalTicketDto } from '../interfaces/http/dto/ticket.dto.js';
+import type { ChangeTicketStatusDto, CreateExternalTicketDto, CreateInternalTicketDto, IncomingAttachmentDto, UpdateInternalTicketDto } from '../interfaces/http/dto/ticket.dto.js';
 
 @Injectable()
 export class TicketsService {
@@ -16,7 +17,7 @@ export class TicketsService {
   async list(actor: TicketsActor) {
     const tickets = await this.prisma.ticket.findMany({
       where: this.visibleTickets(actor.id, ticketScope(actor.role, await this.membershipsOf(actor.id))),
-      include: { history: { orderBy: { at: 'asc' } }, attachments: true },
+      include: { history: { orderBy: { at: 'asc' } }, attachments: attachmentSelection },
       orderBy: { createdAt: 'desc' },
     });
     return tickets.map(toTicketView);
@@ -66,7 +67,7 @@ export class TicketsService {
       assignedMemberId: null,
       dueOn: null,
       emittedInternally: false,
-      attachmentNames: dto.attachmentNames,
+      attachments: prepareAttachments(dto.attachments),
       now,
     });
   }
@@ -98,7 +99,7 @@ export class TicketsService {
       assignedMemberId: assignee?.id ?? null,
       dueOn: new Date(`${dto.dueOn}T00:00:00.000Z`),
       emittedInternally: true,
-      attachmentNames: dto.attachmentNames,
+      attachments: prepareAttachments(dto.attachments),
       now,
     });
   }
@@ -153,6 +154,7 @@ export class TicketsService {
     if (!canOperateArea(actor.role, await this.membershipsOf(actor.id), ticket.areaId)) throw new ForbiddenException();
     const error = statusChangeError(ticket.status, dto.status, dto.note ?? '', dto.assignedName ?? '');
     if (error) throw new BadRequestException(error);
+    const files = prepareAttachments(dto.attachments);
     const assignee = dto.assignedName
       ? await this.prisma.teamMember.findFirst({ where: { fullName: dto.assignedName } })
       : null;
@@ -175,9 +177,7 @@ export class TicketsService {
             note: dto.note || undefined,
           },
         },
-        attachments: dto.attachmentNames?.length
-          ? { create: dto.attachmentNames.map((fileName) => ({ fileName })) }
-          : undefined,
+        attachments: files.length ? { create: files.map(attachmentData) } : undefined,
       },
     });
   }
@@ -203,7 +203,7 @@ export class TicketsService {
     readonly assignedMemberId: string | null;
     readonly dueOn: Date | null;
     readonly emittedInternally: boolean;
-    readonly attachmentNames: readonly string[];
+    readonly attachments: readonly StoredAttachment[];
     readonly now: Date;
   }) {
     const prefix = ticketCodePrefix(input.destinationAreaCode, input.now);
@@ -237,9 +237,9 @@ export class TicketsService {
           description: input.description,
           emittedInternally: input.emittedInternally,
           history: { create: { status: 'CREATED', actorName: input.actor.displayName, actorArea: input.actorArea } },
-          attachments: { create: input.attachmentNames.map((fileName) => ({ fileName })) },
+          attachments: { create: input.attachments.map(attachmentData) },
         },
-        include: { history: { orderBy: { at: 'asc' } }, attachments: true },
+        include: { history: { orderBy: { at: 'asc' } }, attachments: attachmentSelection },
       });
       return toTicketView(ticket);
     });
@@ -268,6 +268,22 @@ export class TicketsService {
     const match = await this.prisma.priorityActivity.findFirst({ where: { categoryName } });
     if (!match) return { level: 'MEDIUM', estimate: 'Según disponibilidad' };
     return { level: match.level, estimate: match.estimate };
+  }
+
+  async openAttachment(actor: TicketsActor, ticketId: string, attachmentId: string) {
+    const visible = await this.prisma.ticket.findFirst({
+      where: {
+        AND: [
+          { id: ticketId },
+          this.visibleTickets(actor.id, ticketScope(actor.role, await this.membershipsOf(actor.id))),
+        ],
+      },
+      select: { id: true },
+    });
+    if (!visible) throw new NotFoundException('No encontramos el archivo.');
+    const file = await this.prisma.ticketAttachment.findFirst({ where: { id: attachmentId, ticketId } });
+    if (!file?.content || file.sizeBytes < 1) throw new NotFoundException('Este archivo no se puede visualizar.');
+    return file;
   }
 
   private async requireTicket(id: string) {
@@ -302,7 +318,7 @@ const toTicketView = (ticket: {
   destinationAreaCode: string;
   emittedInternally: boolean;
   history: readonly { status: TicketStatus; at: Date; actorName: string; actorArea: string; fromName: string | null; toName: string | null }[];
-  attachments: readonly { fileName: string }[];
+  attachments: readonly { id: string; fileName: string; mimeType: string; sizeBytes: number }[];
 }) => ({
   id: ticket.id,
   code: ticket.code,
@@ -325,6 +341,12 @@ const toTicketView = (ticket: {
   description: ticket.description,
   receiverResponse: ticket.receiverResponse,
   resolvedAt: ticket.resolvedAt?.toISOString() ?? null,
+  attachments: ticket.attachments.map((item) => ({
+    id: item.id,
+    fileName: item.fileName,
+    mimeType: item.mimeType,
+    sizeBytes: item.sizeBytes,
+  })),
   attachmentNames: ticket.attachments.map((item) => item.fileName),
   history: ticket.history.map((entry) => ({
     status: entry.status,
@@ -337,3 +359,31 @@ const toTicketView = (ticket: {
   destinationAreaCode: ticket.destinationAreaCode,
   emittedInternally: ticket.emittedInternally,
 });
+
+const attachmentSelection = { select: { id: true, fileName: true, mimeType: true, sizeBytes: true } } as const;
+
+const attachmentData = (file: StoredAttachment) => {
+  const content = new Uint8Array(file.content.length);
+  content.set(file.content);
+  return {
+    fileName: file.fileName,
+    mimeType: file.mimeType,
+    sizeBytes: content.length,
+    content,
+  };
+};
+
+const prepareAttachments = (items: readonly IncomingAttachmentDto[] | undefined): readonly StoredAttachment[] => {
+  const decoded = (items ?? []).map((item) => {
+    try {
+      return decodeAttachment(item.fileName, item.mimeType, item.contentBase64);
+    } catch (error) {
+      throw new BadRequestException(error instanceof Error ? error.message : 'No pudimos leer el archivo.');
+    }
+  });
+  const total = decoded.reduce((sum, file) => sum + file.content.length, 0);
+  if (total > MAX_TOTAL_ATTACHMENT_BYTES) {
+    throw new BadRequestException('Los archivos juntos superan 8 MB.');
+  }
+  return decoded;
+};

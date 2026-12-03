@@ -17,4 +17,10 @@ describe('status transitions', () => {
     expect(statusChangeError('IN_REVIEW', 'DERIVED', 'motivo', '')).toBeTruthy();
     expect(statusChangeError('IN_REVIEW', 'DERIVED', 'motivo suficiente', 'Sergio Torres')).toBeNull();
   });
+
+  it('lets a derived ticket be resolved', () => {
+    expect(nextStatuses('DERIVED')).toEqual(['IN_REVIEW', 'RESOLVED', 'RETURNED']);
+    expect(statusChangeError('DERIVED', 'RESOLVED', 'ya quedó listo', '')).toBeNull();
+    expect(statusChangeError('DERIVED', 'RESOLVED', 'no', '')).toBeTruthy();
+  });
 });

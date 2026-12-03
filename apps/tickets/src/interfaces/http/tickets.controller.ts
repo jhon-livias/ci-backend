@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put, StreamableFile, UseGuards } from '@nestjs/common';
 
 import { TicketsService } from '../../application/tickets.service.js';
 import { ChangeTicketStatusDto, CreateExternalTicketDto, CreateInternalTicketDto, ReopenTicketDto, UpdateInternalTicketDto } from './dto/ticket.dto.js';
@@ -49,6 +49,21 @@ export class TicketsController {
     @Body() dto: ReopenTicketDto,
   ) {
     return this.tickets.reopen(actor, id, dto.reason);
+  }
+
+  @Get(':id/attachments/:attachmentId')
+  @Header('Cache-Control', 'private, no-store')
+  async openAttachment(
+    @CurrentTicketsActor() actor: TicketsActor,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('attachmentId', ParseUUIDPipe) attachmentId: string,
+  ) {
+    const file = await this.tickets.openAttachment(actor, id, attachmentId);
+    const safeName = file.fileName.replace(/[\r\n"]/gu, '');
+    return new StreamableFile(Buffer.from(file.content ?? []), {
+      type: file.mimeType,
+      disposition: `inline; filename="${safeName}"`,
+    });
   }
 
   @Post(':id/status')
