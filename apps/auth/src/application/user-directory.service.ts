@@ -2,7 +2,6 @@ import { BadRequestException, ConflictException, Inject, Injectable, NotFoundExc
 import * as argon2 from 'argon2';
 
 import { FIXED_ROLES, type FixedRole } from '../domain/access-policy.js';
-import { requiresMfa } from '../domain/privileged-mfa.js';
 import { normalizeInstitutionalEmail } from '../domain/institutional-email.js';
 import { sameTicketsAccount } from '../domain/tickets-account-identity.js';
 import { normalizeUserAccount, temporaryPassword, UserAccountRuleError, type NormalizedUserAccount } from '../domain/user-account.js';
@@ -211,7 +210,7 @@ export class UserDirectoryService {
             status: draft.enabled ? 'ACTIVE' : 'SUSPENDED',
             siteId: draft.siteId,
             profile: { create: this.profileData(draft) },
-            totpRequired: requiresMfa(resolved.roles, privilegedApplicationRoles(assignment, tickets)),
+            totpRequired: false,
             ...(resolved.roles.length > 0 ? { roles: { create: resolved.roles.map((role) => ({ role })) } } : {}),
             ...(resolved.grants.length > 0 ? { grants: { create: resolved.grants } } : {}),
           },
@@ -262,7 +261,6 @@ export class UserDirectoryService {
             status: draft.enabled ? 'ACTIVE' : 'SUSPENDED',
             siteId: draft.siteId || null,
             ...(passwordHash ? { passwordHash, passwordChangedAt: new Date() } : {}),
-            ...(resolved && requiresMfa(resolved.roles, privilegedApplicationRoles(assignment, tickets)) ? { totpRequired: true } : {}),
             ...(cutAccess ? { sessionVersion: { increment: 1 } } : {}),
             profile: { upsert: { create: this.profileData(draft), update: this.profileData(draft) } },
             ...(resolved ? {
@@ -327,19 +325,10 @@ export class UserDirectoryService {
       where: { id, deletedAt: null },
       select: {
         id: true,
-        totpEnabled: true,
-        roles: { select: { role: true } },
-        applicationRoles: { select: { applicationRole: { select: { code: true, enabled: true } } } },
         profile: { select: { firstName: true, paternalLastName: true } },
       },
     });
     if (!user) throw new NotFoundException();
-    const applicationRoles = user.applicationRoles
-      .filter(({ applicationRole }) => applicationRole.enabled)
-      .map(({ applicationRole }) => applicationRole.code);
-    if (!required && requiresMfa(user.roles.map(({ role }) => role), applicationRoles)) {
-      throw new BadRequestException('Esta cuenta debe mantener la autenticación de dos pasos.');
-    }
     await this.prisma.user.update({
       where: { id },
       data: required
@@ -628,7 +617,7 @@ export class UserDirectoryService {
           passwordHash,
           status: 'ACTIVE',
           mustChangePassword: true,
-          totpRequired: true,
+          totpRequired: false,
           profile: {
             create: {
               documentType: 'DNI',
@@ -812,11 +801,6 @@ const present = (user: {
     totpRequired: user.totpRequired === true,
   };
 };
-
-const privilegedApplicationRoles = (assignment: StudyPlansAssignment | undefined, tickets: TicketsRole | undefined): string[] => [
-  ...(assignment?.role === 'faculty' ? ['study-plans.faculty'] : []),
-  ...(tickets && tickets !== 'none' ? [tickets] : []),
-];
 
 const systemNames = (user: {
   roles: readonly { role: string }[];
