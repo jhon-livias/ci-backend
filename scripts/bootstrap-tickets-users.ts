@@ -57,6 +57,9 @@ const main = async (): Promise<void> => {
     for (const account of USERS) {
       const roleId = roles.get(account.role);
       if (!roleId) throw new Error(`No está definido el rol ${account.role}.`);
+      const totpRequired = account.username === 'administrador'
+        ? false
+        : account.role === 'tickets.admin' || account.role === 'tickets.area_manager';
       const existing = await prisma.user.findFirst({
         where: { OR: [{ username: account.username }, { email: account.email }, { profile: { documentNumber: account.documentNumber } }] },
         select: { id: true },
@@ -71,7 +74,8 @@ const main = async (): Promise<void> => {
               status: 'ACTIVE',
               sessionVersion: { increment: 1 },
               mustChangePassword: false,
-              totpRequired: account.role === 'tickets.admin' || account.role === 'tickets.area_manager',
+              totpRequired,
+              ...(account.username === 'administrador' ? { totpEnabled: false, totpSecret: null } : {}),
               failedLoginAttempts: 0,
               lockedUntil: null,
               deletedAt: null,
@@ -91,7 +95,7 @@ const main = async (): Promise<void> => {
               passwordHash,
               status: 'ACTIVE',
               mustChangePassword: false,
-              totpRequired: account.role === 'tickets.admin' || account.role === 'tickets.area_manager',
+              totpRequired,
               profile: {
                 create: { documentNumber: account.documentNumber, firstName: account.firstName, paternalLastName: account.paternalLastName, phone: account.phone, mobile: account.phone, mobileCountry: '+51' },
               },
