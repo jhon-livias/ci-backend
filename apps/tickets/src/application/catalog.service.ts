@@ -309,7 +309,7 @@ export class CatalogService {
     await this.prisma.priorityActivity.delete({ where: { id } });
   }
 
-  private async managedAreaIds(userId: string): Promise<readonly string[]> {
+  private async managedAreaIds(userId: string): Promise<string[]> {
     const rows = await this.prisma.areaMembership.findMany({
       where: { userId, kind: 'MANAGER' },
       select: { areaId: true },
