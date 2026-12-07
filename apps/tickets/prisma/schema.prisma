@@ -40,7 +40,7 @@ model Area {
   children          Area[]           @relation("AreaTree")
   code              String           @unique @db.VarChar(6)
   name              String           @db.VarChar(160)
-  responsibility    String           @db.VarChar(400)
+  responsibility    String           @db.Text
   managerName       String           @db.VarChar(160)
   managerDocument   String           @db.VarChar(12)
   managerEmail      String           @db.VarChar(254)

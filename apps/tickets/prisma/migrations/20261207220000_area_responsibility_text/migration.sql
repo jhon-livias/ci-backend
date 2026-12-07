@@ -1,0 +1,1 @@
+ALTER TABLE "areas" ALTER COLUMN "responsibility" SET DATA TYPE TEXT;
