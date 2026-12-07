@@ -34,8 +34,8 @@ export class SaveMemberDto {
   @trim() @IsString() @Length(3, 160, { message: 'Escribe el cargo.' }) roleTitle!: string;
   @trim() @IsEmail({}, { message: 'El correo institucional no es válido.' }) email!: string;
   @trim() @IsString() @MaxLength(20, { message: 'El teléfono es demasiado largo.' }) phone!: string;
-  @trim() @IsString() @MaxLength(400, { message: 'Las funciones son demasiado largas.' }) functions!: string;
-  @trim() @IsString() @MaxLength(200, { message: 'El horario es demasiado largo.' }) schedule!: string;
+  @trim() @IsString() @MaxLength(4000, { message: 'Las funciones admiten hasta 4000 caracteres.' }) functions!: string;
+  @trim() @IsString() @MaxLength(4000, { message: 'El horario admite hasta 4000 caracteres.' }) schedule!: string;
   @IsOptional() @IsArray() @IsUUID('4', { each: true, message: 'Una de las áreas elegidas no es válida.' })
   areaIds?: string[];
   @IsOptional() @IsBoolean()

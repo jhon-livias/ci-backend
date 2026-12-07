@@ -79,8 +79,8 @@ model TeamMember {
   roleTitle   String   @db.VarChar(160)
   email       String   @db.VarChar(254)
   phone       String   @db.VarChar(20)
-  functions   String   @db.VarChar(400)
-  schedule    String   @db.VarChar(200)
+  functions   String   @db.Text
+  schedule    String   @db.Text
   isManager   Boolean  @default(false)
   userId      String?  @unique @db.Uuid
   createdAt   DateTime @default(now())

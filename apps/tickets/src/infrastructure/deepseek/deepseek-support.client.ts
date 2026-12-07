@@ -74,7 +74,7 @@ const requestMaxTokens = (): number => {
 
 const userPrompt = (input: SupportRequest): string => {
   const people = input.candidates.map((member) =>
-    `- id: ${member.id}; nombre: ${member.fullName}; cargo: ${member.roleTitle}; funciones: ${member.functions}; horario: ${member.schedule}`,
+    `- id: ${member.id}; nombre: ${member.fullName}; cargo: ${member.roleTitle}; funciones: ${member.functions.slice(0, 800)}; horario: ${member.schedule.slice(0, 800)}`,
   ).join('\n');
   return [
     `Área: ${input.areaName}`,

@@ -1,0 +1,2 @@
+ALTER TABLE "team_members" ALTER COLUMN "functions" SET DATA TYPE TEXT;
+ALTER TABLE "team_members" ALTER COLUMN "schedule" SET DATA TYPE TEXT;
