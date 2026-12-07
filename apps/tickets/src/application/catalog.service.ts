@@ -3,6 +3,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { accessFromMemberships } from '../domain/membership-access.js';
 import { samePersonIdentity } from '../domain/person-identity.js';
 import { TicketsPrismaService } from '../infrastructure/persistence/tickets-prisma.service.js';
+import type { TicketsActor } from '../interfaces/http/tickets-session.js';
 import type { AddPriorityActivityDto, SaveAreaDto, SaveCategoryDto, SaveMemberDto } from '../interfaces/http/dto/catalog.dto.js';
 import { AccountProvisionClient } from './account-provision.client.js';
 
@@ -92,6 +93,7 @@ export class CatalogService {
         areaId: item.areaId,
         code: item.area.code,
         name: item.area.name,
+        kind: item.kind,
         enabled: item.area.enabled,
         canCreateTickets: item.area.canCreateTickets,
         receivesTickets: item.area.receivesTickets,
@@ -191,7 +193,7 @@ export class CatalogService {
     await this.prisma.ticketCategory.delete({ where: { id } });
   }
 
-  async saveMember(id: string | null, dto: SaveMemberDto) {
+  async saveMember(actor: TicketsActor, id: string | null, dto: SaveMemberDto) {
     if (id) {
       const current = await this.requireMember(id);
       if (current.isManager) {
@@ -202,8 +204,13 @@ export class CatalogService {
         return { id, accountCreated: false, username: current.email };
       }
     }
-    const areaIds = [...new Set(dto.areaIds ?? [])];
-    if (areaIds.length < 1) throw new BadRequestException('Selecciona al menos un área.');
+    const managed = actor.role === 'admin' ? null : await this.managedAreaIds(actor.id);
+    const areaIds = managed ?? [...new Set(dto.areaIds ?? [])];
+    if (areaIds.length < 1) {
+      throw new BadRequestException(managed
+        ? 'No tienes un área a cargo para inscribir colaboradores.'
+        : 'Selecciona al menos un área.');
+    }
     const areas = await this.prisma.area.findMany({ where: { id: { in: areaIds } }, select: { id: true } });
     if (areas.length !== areaIds.length) throw new BadRequestException('Selecciona áreas válidas.');
     const documentOwner = await this.prisma.teamMember.findUnique({ where: { document: dto.document } });
@@ -236,11 +243,14 @@ export class CatalogService {
     const linked = await this.prisma.teamMember.findUnique({ where: { userId: account.userId } });
     const targetId = id ?? emailOwner?.id ?? linked?.id ?? null;
     if (linked && targetId && linked.id !== targetId) throw new BadRequestException('Ese correo ya está registrado en el equipo.');
+    if (managed) await this.assertAreaLink(account.userId, managed, dto.confirmExisting === true, id === null);
     const member = await this.prisma.$transaction(async (tx) => {
       const saved = targetId
         ? await tx.teamMember.update({ where: { id: targetId }, data })
         : await tx.teamMember.create({ data: { ...data, isManager: false } });
-      await tx.areaMembership.deleteMany({ where: { userId: account.userId, kind: 'COLLABORATOR' } });
+      await tx.areaMembership.deleteMany({
+        where: { userId: account.userId, kind: 'COLLABORATOR', ...(managed ? { areaId: { in: areaIds } } : {}) },
+      });
       await tx.areaMembership.createMany({
         data: areaIds.map((areaId) => ({
           userId: account.userId,
@@ -258,12 +268,28 @@ export class CatalogService {
     return { id: member.id, accountCreated: account.created, username: account.username };
   }
 
-  async removeMember(id: string) {
+  async removeMember(actor: TicketsActor, id: string) {
     const member = await this.requireMember(id);
     if (member.isManager) throw new BadRequestException('No se puede quitar al responsable del área.');
-    await this.prisma.ticket.updateMany({ where: { assignedMemberId: id }, data: { assignedMemberId: null } });
-    if (member.userId) await this.prisma.areaMembership.deleteMany({ where: { userId: member.userId, kind: 'COLLABORATOR' } });
-    await this.prisma.teamMember.delete({ where: { id } });
+    const managed = actor.role === 'admin' || !member.userId ? null : await this.managedAreaIds(actor.id);
+    if (!managed) {
+      await this.prisma.ticket.updateMany({ where: { assignedMemberId: id }, data: { assignedMemberId: null } });
+      if (member.userId) await this.prisma.areaMembership.deleteMany({ where: { userId: member.userId, kind: 'COLLABORATOR' } });
+      await this.prisma.teamMember.delete({ where: { id } });
+      return;
+    }
+    await this.prisma.areaMembership.deleteMany({
+      where: { userId: member.userId!, kind: 'COLLABORATOR', areaId: { in: managed } },
+    });
+    await this.prisma.ticket.updateMany({
+      where: { assignedMemberId: id, areaId: { in: managed } },
+      data: { assignedMemberId: null },
+    });
+    const remaining = await this.prisma.areaMembership.count({ where: { userId: member.userId!, kind: 'COLLABORATOR' } });
+    if (remaining === 0) {
+      await this.prisma.ticket.updateMany({ where: { assignedMemberId: id }, data: { assignedMemberId: null } });
+      await this.prisma.teamMember.delete({ where: { id } });
+    }
   }
 
   async addPriorityActivity(dto: AddPriorityActivityDto) {
@@ -281,6 +307,29 @@ export class CatalogService {
     const activity = await this.prisma.priorityActivity.findUnique({ where: { id } });
     if (!activity) throw new NotFoundException('No encontramos la actividad.');
     await this.prisma.priorityActivity.delete({ where: { id } });
+  }
+
+  private async managedAreaIds(userId: string): Promise<readonly string[]> {
+    const rows = await this.prisma.areaMembership.findMany({
+      where: { userId, kind: 'MANAGER' },
+      select: { areaId: true },
+    });
+    return rows.map((row) => row.areaId);
+  }
+
+  /** El responsable solo suma su área. Si la persona ya está en otra, hace falta confirmación y no se le quita de allá. */
+  private async assertAreaLink(userId: string, managed: readonly string[], confirmExisting: boolean, isNew: boolean): Promise<void> {
+    const current = await this.prisma.areaMembership.findMany({
+      where: { userId, kind: 'COLLABORATOR' },
+      select: { areaId: true },
+    });
+    const mine = new Set(managed);
+    const belongsHere = current.some((item) => mine.has(item.areaId));
+    const belongsElsewhere = current.some((item) => !mine.has(item.areaId));
+    if (!belongsHere && belongsElsewhere && !confirmExisting) {
+      throw new BadRequestException('Ese colaborador ya está en otra área. Confirma si deseas agregarlo.');
+    }
+    if (belongsHere && isNew) throw new BadRequestException('Ese colaborador ya está en tu área.');
   }
 
   private async assertSamePerson(email: string, fullName: string, document: string): Promise<void> {

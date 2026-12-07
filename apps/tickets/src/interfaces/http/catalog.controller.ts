@@ -66,22 +66,22 @@ export class CatalogController {
   @Post('team')
   @UseGuards(TicketsRolesGuard('area_manager', 'admin'))
   @Header('Cache-Control', 'no-store')
-  createMember(@Body() dto: SaveMemberDto) {
-    return this.catalog.saveMember(null, dto);
+  createMember(@CurrentTicketsActor() actor: TicketsActor, @Body() dto: SaveMemberDto) {
+    return this.catalog.saveMember(actor, null, dto);
   }
 
   @Put('team/:id')
   @UseGuards(TicketsRolesGuard('area_manager', 'admin'))
   @Header('Cache-Control', 'no-store')
-  updateMember(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SaveMemberDto) {
-    return this.catalog.saveMember(id, dto);
+  updateMember(@CurrentTicketsActor() actor: TicketsActor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SaveMemberDto) {
+    return this.catalog.saveMember(actor, id, dto);
   }
 
   @Delete('team/:id')
   @UseGuards(TicketsRolesGuard('area_manager', 'admin'))
   @Header('Cache-Control', 'no-store')
-  removeMember(@Param('id', ParseUUIDPipe) id: string) {
-    return this.catalog.removeMember(id);
+  removeMember(@CurrentTicketsActor() actor: TicketsActor, @Param('id', ParseUUIDPipe) id: string) {
+    return this.catalog.removeMember(actor, id);
   }
 
   @Post('priorities/activities')

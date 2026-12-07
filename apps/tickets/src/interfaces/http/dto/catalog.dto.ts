@@ -38,6 +38,8 @@ export class SaveMemberDto {
   @trim() @IsString() @MaxLength(200, { message: 'El horario es demasiado largo.' }) schedule!: string;
   @IsOptional() @IsArray() @IsUUID('4', { each: true, message: 'Una de las áreas elegidas no es válida.' })
   areaIds?: string[];
+  @IsOptional() @IsBoolean()
+  confirmExisting?: boolean;
 }
 
 export class AddPriorityActivityDto {
