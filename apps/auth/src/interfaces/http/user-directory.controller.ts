@@ -96,6 +96,7 @@ export class UserDirectoryController {
       email: dto.email,
       password: dto.password,
       enabled: dto.enabled,
+      totpRequired: dto.totpRequired,
       grants: dto.grants ?? [],
       studyPlans: dto.studyPlans,
       tickets: dto.tickets,

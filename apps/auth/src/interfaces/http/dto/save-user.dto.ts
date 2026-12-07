@@ -107,6 +107,10 @@ export class SaveUserDto {
   @IsBoolean()
   enabled!: boolean;
 
+  @IsOptional()
+  @IsBoolean()
+  totpRequired?: boolean;
+
   @IsArray()
   @ArrayMaxSize(200)
   @ValidateNested({ each: true })
@@ -193,6 +197,10 @@ export class UpdateUserDto {
 
   @IsBoolean()
   enabled!: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  totpRequired?: boolean;
 
   @IsOptional()
   @IsArray()

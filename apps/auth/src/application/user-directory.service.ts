@@ -37,6 +37,7 @@ export type TicketsRole = 'none' | 'tickets.admin' | 'tickets.area_manager' | 't
 type DirectoryInput = Parameters<typeof normalizeUserAccount>[0] & {
   readonly studyPlans?: StudyPlansAssignment;
   readonly tickets?: { readonly role: TicketsRole };
+  readonly totpRequired?: boolean;
 };
 
 const TICKETS_RANK = ['tickets.admin', 'tickets.area_manager', 'tickets.assistant', 'tickets.requester'] as const;
@@ -74,6 +75,7 @@ const detailSelection = {
       mobile: true,
     },
   },
+  totpRequired: true,
   grants: { select: { permissionId: true, functionalityName: true, enabled: true } },
 } as const;
 
@@ -211,7 +213,7 @@ export class UserDirectoryService {
             status: draft.enabled ? 'ACTIVE' : 'SUSPENDED',
             siteId: draft.siteId,
             profile: { create: this.profileData(draft) },
-            totpRequired: false,
+            totpRequired: dto.totpRequired !== false,
             ...(resolved.roles.length > 0 ? { roles: { create: resolved.roles.map((role) => ({ role })) } } : {}),
             ...(resolved.grants.length > 0 ? { grants: { create: resolved.grants } } : {}),
           },
@@ -249,11 +251,18 @@ export class UserDirectoryService {
       throw new BadRequestException('No puedes quitar tu propio acceso de administrador.');
     }
     const passwordHash = draft.password ? await argon2.hash(draft.password, { type: argon2.argon2id }) : null;
-    const cutAccess = Boolean(passwordHash) || !draft.enabled || resolved !== null || assignment !== undefined;
+    const current = await this.prisma.user.findFirst({
+      where: { id, deletedAt: null },
+      select: { totpRequired: true, totpEnabled: true },
+    });
+    if (!current) throw new NotFoundException();
+    const totpRequired = typeof dto.totpRequired === 'boolean' ? dto.totpRequired : current.totpRequired;
+    const totpChanged = totpRequired !== current.totpRequired || (!totpRequired && current.totpEnabled);
+    const cutAccess = Boolean(passwordHash) || !draft.enabled || resolved !== null || assignment !== undefined || totpChanged;
     try {
       const detail = await this.prisma.$transaction(async (tx) => {
-        const current = await tx.user.findFirst({ where: { id, deletedAt: null }, select: { id: true, sessionVersion: true } });
-        if (!current) throw new NotFoundException();
+        const existing = await tx.user.findFirst({ where: { id, deletedAt: null }, select: { id: true, sessionVersion: true } });
+        if (!existing) throw new NotFoundException();
         const updated = await tx.user.update({
           where: { id },
           data: {
@@ -264,6 +273,11 @@ export class UserDirectoryService {
             ...(passwordHash ? { passwordHash, passwordChangedAt: new Date() } : {}),
             ...(cutAccess ? { sessionVersion: { increment: 1 } } : {}),
             profile: { upsert: { create: this.profileData(draft), update: this.profileData(draft) } },
+            ...(typeof dto.totpRequired === 'boolean'
+              ? dto.totpRequired
+                ? { totpRequired: true }
+                : { totpRequired: false, totpEnabled: false, totpSecret: null }
+              : {}),
             ...(resolved ? {
               roles: { deleteMany: {}, create: resolved.roles.map((role) => ({ role })) },
               grants: { deleteMany: {}, create: resolved.grants },
@@ -618,7 +632,7 @@ export class UserDirectoryService {
           passwordHash,
           status: 'ACTIVE',
           mustChangePassword: true,
-          totpRequired: false,
+          totpRequired: true,
           profile: {
             create: {
               documentType: 'DNI',
@@ -762,6 +776,7 @@ const presentDetail = (user: {
     mobileCountry: string | null;
     mobile: string | null;
   } | null;
+  totpRequired?: boolean;
   grants: readonly { permissionId: string; functionalityName: string; enabled: boolean }[];
 }) => ({
   id: user.id,
@@ -776,6 +791,7 @@ const presentDetail = (user: {
   mobile: user.profile?.mobile ?? '',
   email: user.email,
   enabled: user.status === 'ACTIVE',
+  totpRequired: user.totpRequired === true,
   grants: user.grants.map((grant) => ({ permissionId: grant.permissionId, name: grant.functionalityName, enabled: grant.enabled })),
 });
 
