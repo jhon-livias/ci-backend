@@ -15,6 +15,7 @@ export class CatalogService {
   ) {}
 
   async snapshot() {
+    await this.ensureManagers();
     const [areas, categories, team, levels, memberships] = await Promise.all([
       this.prisma.area.findMany({ orderBy: [{ parentId: 'asc' }, { name: 'asc' }] }),
       this.prisma.ticketCategory.findMany({ orderBy: { name: 'asc' } }),
@@ -55,7 +56,7 @@ export class CatalogService {
         schedule: member.schedule,
         isManager: member.isManager,
         areaIds: memberships
-          .filter((item) => item.kind === 'COLLABORATOR' && member.userId !== null && item.userId === member.userId)
+          .filter((item) => member.userId !== null && item.userId === member.userId)
           .map((item) => item.areaId),
       })),
       priorities: (['HIGH', 'MEDIUM', 'LOW'] as const).map((level) => {
@@ -154,7 +155,6 @@ export class CatalogService {
           email: dto.managerEmail,
           fullName: dto.managerName,
           document: dto.managerDocument,
-          phone: '',
           roleTitle: 'Responsable',
           kind: 'MANAGER',
         },
@@ -199,8 +199,14 @@ export class CatalogService {
       if (current.isManager) {
         await this.prisma.teamMember.update({
           where: { id },
-          data: { functions: dto.functions, schedule: dto.schedule },
+          data: { phone: dto.phone, functions: dto.functions, schedule: dto.schedule },
         });
+        if (current.userId) {
+          await this.prisma.areaMembership.updateMany({
+            where: { userId: current.userId, kind: 'MANAGER' },
+            data: { phone: dto.phone },
+          });
+        }
         return { id, accountCreated: false, username: current.email };
       }
     }
@@ -307,6 +313,55 @@ export class CatalogService {
     const activity = await this.prisma.priorityActivity.findUnique({ where: { id } });
     if (!activity) throw new NotFoundException('No encontramos la actividad.');
     await this.prisma.priorityActivity.delete({ where: { id } });
+  }
+
+  /** El responsable del área forma parte del equipo. Solo se crea la ficha; teléfono, funciones y horario se conservan. */
+  private async ensureManagers(): Promise<void> {
+    const managers = await this.prisma.areaMembership.findMany({
+      where: { kind: 'MANAGER' },
+      include: { area: { select: { code: true } } },
+    });
+    const grouped = new Map<string, typeof managers>();
+    for (const manager of managers) {
+      const rows = grouped.get(manager.userId) ?? [];
+      rows.push(manager);
+      grouped.set(manager.userId, rows);
+    }
+    for (const rows of grouped.values()) {
+      const manager = rows[0];
+      const existing = await this.prisma.teamMember.findFirst({
+        where: {
+          OR: [
+            { userId: manager.userId },
+            { document: manager.document },
+            { email: { equals: manager.email, mode: 'insensitive' } },
+          ],
+        },
+      });
+      if (!existing) {
+        const title = rows.length === 1 ? `Responsable de ${rows[0].area.code}` : 'Responsable de área';
+        await this.prisma.teamMember.create({
+          data: {
+            fullName: manager.fullName,
+            document: manager.document,
+            roleTitle: title,
+            email: manager.email,
+            phone: manager.phone,
+            functions: '',
+            schedule: '',
+            isManager: true,
+            userId: manager.userId,
+          },
+        });
+        continue;
+      }
+      if (!existing.isManager || existing.userId !== manager.userId) {
+        await this.prisma.teamMember.update({
+          where: { id: existing.id },
+          data: { isManager: true, userId: manager.userId },
+        });
+      }
+    }
   }
 
   private async managedAreaIds(userId: string): Promise<string[]> {
