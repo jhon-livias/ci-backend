@@ -97,6 +97,8 @@ export class UserDirectoryController {
       password: dto.password,
       enabled: dto.enabled,
       grants: dto.grants ?? [],
+      studyPlans: dto.studyPlans,
+      tickets: dto.tickets,
     }, session.user.id);
   }
 

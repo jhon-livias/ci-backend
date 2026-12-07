@@ -39,7 +39,8 @@ type DirectoryInput = Parameters<typeof normalizeUserAccount>[0] & {
   readonly tickets?: { readonly role: TicketsRole };
 };
 
-const TICKETS_ROLES = new Set(['tickets.admin', 'tickets.area_manager', 'tickets.assistant', 'tickets.requester']);
+const TICKETS_RANK = ['tickets.admin', 'tickets.area_manager', 'tickets.assistant', 'tickets.requester'] as const;
+const TICKETS_ROLES = new Set<string>(TICKETS_RANK);
 
 const ticketsOf = (dto: DirectoryInput): TicketsRole | undefined => {
   const role = dto.tickets?.role;
@@ -521,8 +522,8 @@ export class UserDirectoryService {
       where: { userId, applicationRole: { enabled: true, application: { code: 'ci-tickets' } } },
       select: { applicationRole: { select: { code: true } } },
     });
-    const code = links.map((link) => link.applicationRole.code).find((item): item is Exclude<TicketsRole, 'none'> => TICKETS_ROLES.has(item));
-    return { role: code ?? 'none' };
+    const codes = new Set(links.map((link) => link.applicationRole.code));
+    return { role: TICKETS_RANK.find((role) => codes.has(role)) ?? 'none' };
   }
 
   private async applyTickets(
