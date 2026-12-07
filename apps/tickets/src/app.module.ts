@@ -6,6 +6,7 @@ import { createHealthController } from '../../../libs/common/src/index.js';
 import { AccountProvisionClient } from './application/account-provision.client.js';
 import { CatalogService } from './application/catalog.service.js';
 import { TicketsService } from './application/tickets.service.js';
+import { DeepSeekSupportClient } from './infrastructure/deepseek/deepseek-support.client.js';
 import { TicketsPrismaService } from './infrastructure/persistence/tickets-prisma.service.js';
 import { CatalogController } from './interfaces/http/catalog.controller.js';
 import { TicketsController } from './interfaces/http/tickets.controller.js';
@@ -30,6 +31,7 @@ if (!accessTokenSecret || accessTokenSecret.length < 32) {
   controllers: [HealthController, CatalogController, TicketsController],
   providers: [
     TicketsPrismaService,
+    DeepSeekSupportClient,
     AccountProvisionClient,
     CatalogService,
     TicketsService,

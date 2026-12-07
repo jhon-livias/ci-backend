@@ -3,8 +3,10 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { decodeAttachment, MAX_TOTAL_ATTACHMENT_BYTES, type StoredAttachment } from '../domain/attachment-policy.js';
 import { canOperateArea, decideCreate, ticketScope, type MembershipArea } from '../domain/membership-access.js';
 import { canReopenTicket } from '../domain/reopen-policy.js';
+import { rankSupportCandidate, type SupportCandidate } from '../domain/support-assignment.js';
 import { statusChangeError } from '../domain/status-transition.js';
 import { formatTicketCode, ticketCodePrefix } from '../domain/ticket-code.js';
+import { DeepSeekSupportClient } from '../infrastructure/deepseek/deepseek-support.client.js';
 import { TicketsPrismaService } from '../infrastructure/persistence/tickets-prisma.service.js';
 import type { TicketStatus } from '../infrastructure/persistence/generated/client.js';
 import type { TicketsActor } from '../interfaces/http/tickets-session.js';
@@ -12,7 +14,10 @@ import type { ChangeTicketStatusDto, CreateExternalTicketDto, CreateInternalTick
 
 @Injectable()
 export class TicketsService {
-  constructor(private readonly prisma: TicketsPrismaService) {}
+  constructor(
+    private readonly prisma: TicketsPrismaService,
+    private readonly deepseek: DeepSeekSupportClient,
+  ) {}
 
   async list(actor: TicketsActor) {
     const tickets = await this.prisma.ticket.findMany({
@@ -46,6 +51,7 @@ export class TicketsService {
     const requesterDocument = actor.documentNumber;
     const affectedDocument = dto.about === 'self' ? '' : (dto.otherDocument ?? '');
     const priority = await this.priorityFor(category.name);
+    const assignee = await this.chooseSupport(area.name, category.name, dto.description, area.id);
     return this.createTicket({
       kind: 'EXTERNAL',
       actor,
@@ -63,8 +69,8 @@ export class TicketsService {
       description: dto.description,
       priority: priority.level,
       estimate: priority.estimate,
-      assignedName: null,
-      assignedMemberId: null,
+      assignedName: assignee?.fullName ?? null,
+      assignedMemberId: assignee?.id ?? null,
       dueOn: null,
       emittedInternally: false,
       attachments: prepareAttachments(dto.attachments),
@@ -260,8 +266,48 @@ export class TicketsService {
     if (scope.type === 'all') return {};
     if (scope.type === 'own') return { requesterUserId: userId };
     if (scope.type === 'queue') return { areaId: { in: [...scope.areaIds] } };
+    if (scope.type === 'assigned') return { areaId: { in: [...scope.areaIds] }, assignedMember: { userId } };
     if (scope.type === 'own-or-queue') return { OR: [{ requesterUserId: userId }, { areaId: { in: [...scope.areaIds] } }] };
+    if (scope.type === 'own-or-assigned') {
+      return { OR: [{ requesterUserId: userId }, { areaId: { in: [...scope.areaIds] }, assignedMember: { userId } }] };
+    }
     return { id: { in: [] } };
+  }
+
+  private async chooseSupport(areaName: string, categoryName: string, description: string, areaId: string): Promise<SupportCandidate | null> {
+    const candidates = await this.supportCandidates(areaId);
+    const chosen = await this.deepseek.choose({ areaName, categoryName, description, candidates });
+    return chosen ?? rankSupportCandidate(categoryName, description, candidates);
+  }
+
+  private async supportCandidates(areaId: string): Promise<readonly SupportCandidate[]> {
+    const memberships = await this.prisma.areaMembership.findMany({
+      where: { areaId, kind: { in: ['COLLABORATOR', 'MANAGER'] } },
+      select: { userId: true, document: true, email: true },
+    });
+    const linked = memberships.length === 0
+      ? await this.prisma.teamMember.findMany({ orderBy: [{ isManager: 'asc' }, { fullName: 'asc' }] })
+      : await this.prisma.teamMember.findMany({
+        where: {
+          OR: [
+            { userId: { in: memberships.map((item) => item.userId) } },
+            { document: { in: memberships.map((item) => item.document).filter((value) => value.length > 0) } },
+            { email: { in: memberships.map((item) => item.email).filter((value) => value.length > 0), mode: 'insensitive' } },
+          ],
+        },
+        orderBy: [{ isManager: 'asc' }, { fullName: 'asc' }],
+      });
+    const members = linked.length > 0
+      ? linked
+      : await this.prisma.teamMember.findMany({ orderBy: [{ isManager: 'asc' }, { fullName: 'asc' }] });
+    return members.map((member) => ({
+      id: member.id,
+      fullName: member.fullName,
+      roleTitle: member.roleTitle,
+      functions: member.functions,
+      schedule: member.schedule,
+      isManager: member.isManager,
+    }));
   }
 
   private async priorityFor(categoryName: string): Promise<{ level: 'HIGH' | 'MEDIUM' | 'LOW'; estimate: string }> {

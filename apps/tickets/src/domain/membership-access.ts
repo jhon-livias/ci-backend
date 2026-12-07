@@ -34,7 +34,9 @@ export type TicketScope =
   | { readonly type: 'all' }
   | { readonly type: 'own' }
   | { readonly type: 'queue'; readonly areaIds: readonly string[] }
+  | { readonly type: 'assigned'; readonly areaIds: readonly string[] }
   | { readonly type: 'own-or-queue'; readonly areaIds: readonly string[] }
+  | { readonly type: 'own-or-assigned'; readonly areaIds: readonly string[] }
   | { readonly type: 'none' };
 
 export const ticketScope = (
@@ -45,8 +47,11 @@ export const ticketScope = (
   if (areas.length === 0) return { type: 'own' };
   const access = accessFromMemberships(areas);
   const areaIds = areas.filter((area) => area.enabled && area.receivesTickets).map((area) => area.areaId);
-  if (access.canCreateTickets && access.receivesTickets) return { type: 'own-or-queue', areaIds };
-  if (access.receivesTickets) return { type: 'queue', areaIds };
+  const personal = role === 'assistant';
+  if (access.canCreateTickets && access.receivesTickets) {
+    return personal ? { type: 'own-or-assigned', areaIds } : { type: 'own-or-queue', areaIds };
+  }
+  if (access.receivesTickets) return personal ? { type: 'assigned', areaIds } : { type: 'queue', areaIds };
   if (access.canCreateTickets) return { type: 'own' };
   return { type: 'none' };
 };

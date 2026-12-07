@@ -44,9 +44,10 @@ describe('ticketScope', () => {
       area({ areaId: 'rrhh', canCreateTickets: true }),
       area({ areaId: 'ti', receivesTickets: true }),
     ];
-    expect(ticketScope('assistant', areas)).toEqual({ type: 'own-or-queue', areaIds: ['ti'] });
+    expect(ticketScope('assistant', areas)).toEqual({ type: 'own-or-assigned', areaIds: ['ti'] });
     expect(ticketScope('assistant', [area({ areaId: 'rrhh', canCreateTickets: true })])).toEqual({ type: 'own' });
-    expect(ticketScope('assistant', [area({ areaId: 'ti', receivesTickets: true })])).toEqual({ type: 'queue', areaIds: ['ti'] });
+    expect(ticketScope('assistant', [area({ areaId: 'ti', receivesTickets: true })])).toEqual({ type: 'assigned', areaIds: ['ti'] });
+    expect(ticketScope('area_manager', [area({ areaId: 'ti', receivesTickets: true })])).toEqual({ type: 'queue', areaIds: ['ti'] });
     expect(ticketScope('requester', [])).toEqual({ type: 'own' });
     expect(ticketScope('assistant', [])).toEqual({ type: 'all' });
   });
