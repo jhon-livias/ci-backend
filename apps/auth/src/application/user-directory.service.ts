@@ -96,7 +96,7 @@ const selection = {
   roles: { select: { role: true } },
   totpEnabled: true,
   totpRequired: true,
-  applicationRoles: { select: { applicationRole: { select: { enabled: true, application: { select: { name: true, enabled: true } } } } } },
+  applicationRoles: { select: { applicationRole: { select: { enabled: true, code: true, name: true, application: { select: { name: true, enabled: true } } } } } },
 } as const;
 
 @Injectable()
@@ -778,23 +778,37 @@ const presentDetail = (user: {
   grants: user.grants.map((grant) => ({ permissionId: grant.permissionId, name: grant.functionalityName, enabled: grant.enabled })),
 });
 
+const APPLICATION_ROLE_RANK = new Map<string, number>([
+  ['tickets.admin', 0],
+  ['tickets.area_manager', 1],
+  ['tickets.assistant', 2],
+  ['tickets.requester', 3],
+  ['study-plans.faculty', 4],
+  ['study-plans.teacher', 5],
+]);
+
 const present = (user: {
   id: string;
   profile: { documentNumber: string; firstName: string; paternalLastName: string; maternalLastName: string | null } | null;
   roles: readonly { role: string }[];
   totpEnabled?: boolean;
   totpRequired?: boolean;
-  applicationRoles?: readonly { applicationRole: { enabled: boolean; application: { name: string; enabled: boolean } } }[];
+  applicationRoles?: readonly { applicationRole: { enabled: boolean; code: string; name: string; application: { name: string; enabled: boolean } } }[];
 }) => {
   const roles = [...user.roles].sort((left, right) => (ROLE_ORDER.get(left.role) ?? 0) - (ROLE_ORDER.get(right.role) ?? 0));
   const systems = systemNames(user);
+  const academic = roles.map((item) => ROLE_NAMES.get(item.role)).filter((name): name is string => Boolean(name));
+  const application = [...(user.applicationRoles ?? [])]
+    .filter((item) => item.applicationRole.enabled && item.applicationRole.application.enabled && item.applicationRole.name.trim())
+    .sort((left, right) => (APPLICATION_ROLE_RANK.get(left.applicationRole.code) ?? 9) - (APPLICATION_ROLE_RANK.get(right.applicationRole.code) ?? 9))
+    .map((item) => item.applicationRole.name.trim());
   return {
     id: user.id,
     documentNumber: user.profile?.documentNumber ?? '',
     firstName: user.profile?.firstName ?? '',
     paternalLastName: user.profile?.paternalLastName ?? '',
     maternalLastName: user.profile?.maternalLastName ?? '',
-    typeName: roles.map((item) => ROLE_NAMES.get(item.role)).filter((name): name is string => Boolean(name)).join(' - '),
+    typeName: [...new Set([...academic, ...application])].join(' - '),
     roles: roles.map((item) => item.role),
     systems: [...systems],
     totpEnabled: user.totpEnabled === true,
