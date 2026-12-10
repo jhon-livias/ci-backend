@@ -192,6 +192,18 @@ export class EnrollmentService {
     };
   }
 
+  async confirmPayment(paymentId: string) {
+    const enrollments = await this.db.enrollment.updateMany({
+      where: { paymentId, status: EnrollmentStatus.PENDING_PAYMENT },
+      data: { status: EnrollmentStatus.ACTIVE },
+    });
+    const exams = await this.db.proficiencyExamRegistration.updateMany({
+      where: { paymentId, status: ProficiencyExamStatus.PENDING_PAYMENT },
+      data: { status: ProficiencyExamStatus.REGISTERED },
+    });
+    return { enrollments: enrollments.count, exams: exams.count };
+  }
+
   async registerExam(draft: ExamDraft) {
     if (!TEXT.test(draft.language) || !TEXT.test(draft.modality) || !MEET.test(draft.meetUrl)) {
       throw new BadRequestException('Revisa el registro del examen.');

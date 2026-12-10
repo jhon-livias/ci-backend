@@ -93,6 +93,11 @@ class WaitDto {
   schedule!: string;
 }
 
+class ConfirmPaymentDto {
+  @IsUUID('all')
+  paymentId!: string;
+}
+
 class ExamDto {
   @IsUUID('all')
   studentUserId!: string;
@@ -157,6 +162,12 @@ export class EnrollmentController {
   @Header('Cache-Control', 'no-store')
   listExams(@Query('studentUserId', ParseUUIDPipe) studentUserId: string) {
     return this.enrollments.listExams(studentUserId);
+  }
+
+  @Post('payments/confirm')
+  @Header('Cache-Control', 'no-store')
+  confirmPayment(@Body() dto: ConfirmPaymentDto) {
+    return this.enrollments.confirmPayment(dto.paymentId);
   }
 
   @Post('exams')

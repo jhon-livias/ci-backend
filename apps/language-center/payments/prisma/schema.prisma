@@ -43,6 +43,13 @@ enum StudentPaymentStatus {
   FAILED
 }
 
+enum InvoiceStatus {
+  NONE
+  PENDING
+  ISSUED
+  FAILED
+}
+
 enum StudentPaymentConcept {
   ENROLLMENT
   PROFICIENCY
@@ -57,10 +64,38 @@ model StudentPayment {
   detail        String                @db.VarChar(240)
   amountCents   Int
   tariffCode    String                @db.VarChar(32)
-  status        StudentPaymentStatus  @default(PENDING)
-  correlative   String                @unique @db.VarChar(32)
-  createdAt     DateTime              @default(now())
+  status               StudentPaymentStatus @default(PENDING)
+  correlative          String               @unique @db.VarChar(32)
+  purchaseNumber       String               @unique @db.VarChar(12)
+  buyerDocument        String               @default("") @db.VarChar(15)
+  buyerEmail           String               @default("") @db.VarChar(160)
+  buyerAddress         String               @default("") @db.VarChar(240)
+  invoiceStatus        InvoiceStatus        @default(NONE)
+  invoiceSeries        String?              @db.VarChar(4)
+  invoiceNumber        Int?
+  invoicePdfUrl        String?              @db.VarChar(500)
+  invoiceExternalId    String?              @db.VarChar(80)
+  invoiceError         String?              @db.VarChar(160)
+  confirmedAt          DateTime?
+  enrollmentNotifiedAt DateTime?
+  createdAt            DateTime             @default(now())
 
   @@index([studentUserId, createdAt])
   @@map("student_payments")
+}
+
+/// Secuencia del número de pedido que Niubiz exige numérico.
+model PurchaseCounter {
+  id    String @id @db.VarChar(32)
+  value Int
+
+  @@map("purchase_counters")
+}
+
+/// Secuencia de boletas por serie. El mismo número se reutiliza si la emisión se reintenta.
+model InvoiceCounter {
+  series String @id @db.VarChar(4)
+  value  Int
+
+  @@map("invoice_counters")
 }

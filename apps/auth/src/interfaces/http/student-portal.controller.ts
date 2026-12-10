@@ -1,6 +1,8 @@
-import { Body, Controller, ForbiddenException, Get, Header, HttpException, Param, ParseUUIDPipe, Post, Query, Req, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Header, HttpException, Param, ParseUUIDPipe, Post, Query, Req, Res, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { Equals, IsBoolean, IsString, IsUUID, MaxLength } from 'class-validator';
-import type { FastifyRequest } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+
+import { publicApiOrigin, publicAppOrigin } from '../../application/public-origin.js';
 
 import { internalSecretForUpstream } from '../../../../../libs/common/src/internal-secret.js';
 import { AccountProfileService } from '../../application/account-profile.service.js';
@@ -155,6 +157,7 @@ export class StudentPortalController {
       tariffCode: /intens/iu.test(studyType) ? 'INTENSIVE' : 'REGULAR',
     });
     if (!isRecord(payment) || typeof payment['id'] !== 'string') throw new ServiceUnavailableException();
+    const checkout = await this.tryCheckout(user.id, payment['id'], request);
     const enrollment = await this.enrollment('POST', '/api/v1/internal/enrollment', {
       studentUserId: user.id,
       groupId: snapshot['id'],
@@ -171,7 +174,7 @@ export class StudentPortalController {
       paymentId: payment['id'],
       maxStudents,
     });
-    return { enrollment, payment, notice: 'Se registró la solicitud. El cobro queda pendiente de la pasarela de pago.' };
+    return { enrollment, payment, checkout, notice: checkout ? 'Continúa en la pasarela para completar el pago.' : 'Se registró la solicitud. El cobro queda pendiente de la pasarela de pago.' };
   }
 
   @Post('groups/:id/wait')
@@ -222,6 +225,7 @@ export class StudentPortalController {
       tariffCode: 'PROFICIENCY',
     });
     if (!isRecord(payment) || typeof payment['id'] !== 'string') throw new ServiceUnavailableException();
+    const checkout = await this.tryCheckout(user.id, payment['id'], request);
     const exam = await this.enrollment('POST', '/api/v1/internal/enrollment/exams', {
       studentUserId: user.id,
       language,
@@ -235,8 +239,74 @@ export class StudentPortalController {
       exam,
       payment,
       student: { documentNumber: profile.documentNumber, name: `${profile.firstName} ${profile.paternalLastName} ${profile.maternalLastName}`.trim() },
-      notice: 'Se registró la solicitud. El cobro queda pendiente de la pasarela de pago.',
+      checkout,
+      notice: checkout ? 'Continúa en la pasarela para completar el pago.' : 'Se registró la solicitud. El cobro queda pendiente de la pasarela de pago.',
     };
+  }
+
+  @Post('payments/:id/checkout')
+  @Header('Cache-Control', 'no-store')
+  async checkout(@Req() request: FastifyRequest, @Param('id', ParseUUIDPipe) id: string) {
+    const user = await this.authorize(request, 'enrollment.update');
+    const session = await this.openCheckout(user.id, id, request);
+    if (!session) throw new ServiceUnavailableException();
+    return session;
+  }
+
+  @Post('payments/:id/sync')
+  @Header('Cache-Control', 'no-store')
+  async syncPayment(@Req() request: FastifyRequest, @Param('id', ParseUUIDPipe) id: string) {
+    const user = await this.authorize(request, 'enrollment.read');
+    return this.payments('POST', `/api/v1/internal/payments/students/${id}/sync`, { studentUserId: user.id });
+  }
+
+  @Post('payments/niubiz/return')
+  @Header('Cache-Control', 'no-store')
+  async niubizReturn(@Query('purchaseNumber') purchaseNumber: string, @Req() request: FastifyRequest, @Res() reply: FastifyReply) {
+    const purchase = /^\d{1,12}$/u.test(purchaseNumber ?? '') ? purchaseNumber : '';
+    const body = request.body;
+    const token = isRecord(body) && typeof body['transactionToken'] === 'string' ? body['transactionToken'] : '';
+    if (purchase && /^[A-Za-z0-9_-]{8,128}$/u.test(token)) {
+      try {
+        await this.payments('POST', '/api/v1/internal/payments/niubiz/authorize', { purchaseNumber: purchase, transactionToken: token });
+      } catch {
+        // La página de retorno consulta el estado real. No confirma el pago por sí misma.
+      }
+    }
+    const target = `${publicAppOrigin()}/historial-pagos${purchase ? `?compra=${purchase}` : ''}`;
+    return reply.status(303).redirect(target);
+  }
+
+  private async tryCheckout(userId: string, paymentId: string, request: FastifyRequest) {
+    try {
+      return await this.openCheckout(userId, paymentId, request);
+    } catch {
+      return null;
+    }
+  }
+
+  private async openCheckout(userId: string, paymentId: string, request: FastifyRequest) {
+    const profile = await this.profiles.get(userId);
+    const session = await this.payments('POST', `/api/v1/internal/payments/students/${paymentId}/checkout`, {
+      studentUserId: userId,
+      email: profile.email,
+      documentNumber: profile.documentNumber,
+      address: profile.address,
+      clientIp: this.clientIp(request),
+    });
+    if (!isRecord(session) || session['alreadyPaid'] === true) return session;
+    const purchase = session['purchaseNumber'];
+    if (typeof purchase !== 'string' || !/^\d{1,12}$/u.test(purchase)) return null;
+    return {
+      ...session,
+      returnUrl: `${publicApiOrigin()}/api/v1/auth/student/payments/niubiz/return?purchaseNumber=${purchase}`,
+      timeoutUrl: `${publicAppOrigin()}/historial-pagos`,
+    };
+  }
+
+  private clientIp(request: FastifyRequest): string {
+    const ip = request.ip || '127.0.0.1';
+    return /^[0-9a-fA-F:.]{3,64}$/u.test(ip) ? ip : '127.0.0.1';
   }
 
   private async groupPreview(studentUserId: string, language: string) {

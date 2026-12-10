@@ -26,4 +26,9 @@ void bootstrapRestApplication(AppModule, 'gateway', async (application) => {
     prefix: '/api/v1/study-plans',
     rewritePrefix: '/api/v1/study-plans',
   });
+  await application.register(fastifyHttpProxy, {
+    upstream: process.env.PAYMENTS_UPSTREAM ?? 'http://payments:3007',
+    prefix: '/api/v1/payments/hooks',
+    rewritePrefix: '/api/v1/payments/hooks',
+  });
 }, { bodyLimit: 12 * 1024 * 1024 });

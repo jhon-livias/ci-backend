@@ -1,29 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 
-import { formatSoles } from '../../../../../libs/contracts/src/payment-catalog.js';
 import { limaCalendar } from '../../../../../libs/contracts/src/lima-calendar.js';
 import { PaymentsPrismaService } from '../infrastructure/persistence/payments-prisma.service.js';
 import { StudentPaymentConcept, StudentPaymentStatus } from '../infrastructure/persistence/generated/client.js';
-
-const present = (row: {
-  id: string;
-  correlative: string;
-  createdAt: Date;
-  amountCents: number;
-  detail: string;
-  concept: StudentPaymentConcept;
-  status: StudentPaymentStatus;
-}) => ({
-  id: row.id,
-  correlative: row.correlative,
-  createdAt: row.createdAt.toISOString(),
-  amountCents: row.amountCents,
-  amount: formatSoles(row.amountCents),
-  detail: row.detail,
-  concept: row.concept,
-  status: row.status,
-  statusLabel: row.status === StudentPaymentStatus.CONFIRMED ? 'Pagado' : row.status === StudentPaymentStatus.FAILED ? 'Fallido' : 'Pendiente de pasarela',
-});
+import { presentStudentPayment } from './present-student-payment.js';
 
 @Injectable()
 export class StudentPaymentsService {
@@ -34,7 +14,7 @@ export class StudentPaymentsService {
       where: { studentUserId },
       orderBy: [{ createdAt: 'desc' }],
     });
-    return { payments: rows.map(present) };
+    return { payments: rows.map(presentStudentPayment) };
   }
 
   async create(input: {
@@ -50,6 +30,11 @@ export class StudentPaymentsService {
     const tariff = await this.db.enrollmentTariff.findUnique({ where: { code: input.tariffCode }, select: { code: true, amountCents: true } });
     if (!tariff) throw new NotFoundException('No hay una tarifa configurada para ese concepto.');
     const correlative = await this.nextCorrelative();
+    const counter = await this.db.purchaseCounter.upsert({
+      where: { id: 'purchase' },
+      create: { id: 'purchase', value: 1 },
+      update: { value: { increment: 1 } },
+    });
     const created = await this.db.studentPayment.create({
       data: {
         studentUserId: input.studentUserId,
@@ -59,10 +44,11 @@ export class StudentPaymentsService {
         amountCents: tariff.amountCents,
         tariffCode: tariff.code,
         correlative,
+        purchaseNumber: String(counter.value).padStart(6, '0'),
         status: StudentPaymentStatus.PENDING,
       },
     });
-    return present(created);
+    return presentStudentPayment(created);
   }
 
   private async nextCorrelative(): Promise<string> {
