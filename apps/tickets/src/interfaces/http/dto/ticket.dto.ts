@@ -15,6 +15,7 @@ export class CreateExternalTicketDto {
   @IsIn(['self', 'student', 'teacher']) about!: 'self' | 'student' | 'teacher';
   @trim() @IsOptional() @IsString() @MaxLength(160) otherName?: string;
   @trim() @IsOptional() @IsString() @Matches(/^$|^\d{8}$/u) otherDocument?: string;
+  @trim() @IsOptional() @IsString() @MaxLength(32) @Matches(/^$|^[A-Za-z0-9-]+$/u, { message: 'El código del alumno solo admite letras, números y guion.' }) studentCode?: string;
   @IsUUID() categoryId!: string;
   @trim() @IsString() @Length(10, 4000) description!: string;
   @IsOptional() @IsArray() @ArrayMaxSize(5) @ValidateNested({ each: true }) @Type(() => IncomingAttachmentDto)

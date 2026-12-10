@@ -1,0 +1,1 @@
+ALTER TABLE "tickets" ADD COLUMN "studentCode" VARCHAR(32) NOT NULL DEFAULT '';

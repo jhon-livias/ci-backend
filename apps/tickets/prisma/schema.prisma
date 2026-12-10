@@ -146,6 +146,7 @@ model Ticket {
   requesterDocument  String           @default("") @db.VarChar(12)
   requesterRole      String           @db.VarChar(80)
   affectedDocument   String           @default("") @db.VarChar(12)
+  studentCode        String           @default("") @db.VarChar(32)
   academicArea       String           @db.VarChar(80) @default("")
   about              TicketAbout      @default(SELF)
   aboutLabel         String           @db.VarChar(200)

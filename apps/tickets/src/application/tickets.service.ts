@@ -45,9 +45,10 @@ export class TicketsService {
     }
     const origin = decision.originName ? { name: decision.originName } : null;
     const now = new Date();
+    const studentCode = dto.about === 'student' ? (dto.studentCode ?? '').trim() : '';
     const aboutLabel = dto.about === 'self'
       ? `Yo mismo/a · ${actor.displayName}`
-      : `${dto.about === 'student' ? 'Alumno' : 'Docente'} · ${dto.otherName}`;
+      : `${dto.about === 'student' ? 'Alumno' : 'Docente'} · ${dto.otherName}${studentCode ? ` · ${studentCode}` : ''}`.slice(0, 200);
     const requesterDocument = actor.documentNumber;
     const affectedDocument = dto.about === 'self' ? '' : (dto.otherDocument ?? '');
     const priority = await this.priorityFor(category.name);
@@ -66,6 +67,7 @@ export class TicketsService {
       aboutLabel,
       requesterDocument,
       affectedDocument,
+      studentCode,
       description: dto.description,
       priority: priority.level,
       estimate: priority.estimate,
@@ -202,6 +204,7 @@ export class TicketsService {
     readonly aboutLabel: string;
     readonly requesterDocument: string;
     readonly affectedDocument: string;
+    readonly studentCode?: string;
     readonly description: string;
     readonly priority: 'HIGH' | 'MEDIUM' | 'LOW';
     readonly estimate: string;
@@ -231,6 +234,7 @@ export class TicketsService {
           about: input.about,
           aboutLabel: input.aboutLabel,
           affectedDocument: input.affectedDocument,
+          studentCode: input.studentCode ?? '',
           areaId: input.areaId,
           categoryId: input.categoryId,
           categoryName: input.categoryName,
@@ -349,6 +353,7 @@ const toTicketView = (ticket: {
   aboutLabel: string;
   requesterDocument: string;
   affectedDocument: string;
+  studentCode: string;
   categoryName: string;
   status: TicketStatus;
   estimate: string;
@@ -375,6 +380,7 @@ const toTicketView = (ticket: {
   aboutLabel: ticket.aboutLabel,
   requesterDocument: ticket.requesterDocument,
   affectedDocument: ticket.affectedDocument,
+  studentCode: ticket.studentCode,
   categoryName: ticket.categoryName,
   status: ticket.status,
   estimate: ticket.estimate,
