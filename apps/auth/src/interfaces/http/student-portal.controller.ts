@@ -306,7 +306,7 @@ export class StudentPortalController {
     const contact = await this.profiles.payerContact(userId);
     const session = await this.payments('POST', `/api/v1/internal/payments/students/${paymentId}/checkout`, {
       studentUserId: userId,
-      email: profile.email,
+      email: /^[^\s@]{1,64}@[^\s@]{1,80}$/u.test(profile.personalEmail) ? profile.personalEmail : profile.email,
       documentNumber: profile.documentNumber,
       address: profile.address,
       clientIp: this.clientIp(request),

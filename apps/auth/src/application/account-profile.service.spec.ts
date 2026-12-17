@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 
-import { AccountProfileService, normalizeAccountProfile } from './account-profile.service.js';
+import { AccountProfileService, normalizeAccountProfile, normalizePayerDetails } from './account-profile.service.js';
 
 const valid = {
   gender: 'FEMALE' as const,
@@ -55,5 +55,14 @@ describe('account profile', () => {
     expect(result.email).toBe('ana@uprit.edu.pe');
     expect(result.typeName).toBe('Administrador');
     expect(result.birthDate).toBe('1994-03-12');
+  });
+
+  it('accepts an 8-digit DNI, a mail and an address for the payment', () => {
+    expect(normalizePayerDetails({ documentNumber: '12345678', personalEmail: 'Ana@correo.com', address: '  Av. América 120 ' })).toEqual({
+      documentNumber: '12345678',
+      personalEmail: 'ana@correo.com',
+      address: 'Av. América 120',
+    });
+    expect(() => normalizePayerDetails({ documentNumber: '123', personalEmail: 'ana@correo.com', address: 'Av. América 120' })).toThrow(BadRequestException);
   });
 });

@@ -1,9 +1,9 @@
-import { BadRequestException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 
 import { FIXED_ROLES, type FixedRole } from '../domain/access-policy.js';
 import { AuditLogService } from './audit-log.service.js';
 import { AuthPrismaService } from '../infrastructure/persistence/auth-prisma.service.js';
-import { MaritalStatus, ProfileGender } from '../infrastructure/persistence/generated/client.js';
+import { IdentityDocumentType, MaritalStatus, ProfileGender } from '../infrastructure/persistence/generated/client.js';
 
 const ROLE_NAMES = new Map(FIXED_ROLES.map((role) => [role.code, role.name]));
 const ROLE_ORDER = new Map<FixedRole, number>(FIXED_ROLES.map((role, index) => [role.code, index]));
@@ -85,6 +85,24 @@ export const normalizeAccountProfile = (input: AccountProfileUpdate): AccountPro
   };
 };
 
+export interface PayerDetailsUpdate {
+  readonly documentNumber: string;
+  readonly personalEmail: string;
+  readonly address: string;
+}
+
+export const normalizePayerDetails = (input: PayerDetailsUpdate): PayerDetailsUpdate => {
+  const documentNumber = input.documentNumber.trim();
+  if (!/^\d{8}$/u.test(documentNumber)) throw new BadRequestException('El DNI debe tener 8 dígitos.');
+  const personalEmail = input.personalEmail.trim().toLowerCase();
+  if (!/^[^\s@<>]{1,64}@[^\s@<>]+\.[^\s@<>]{2,}$/u.test(personalEmail) || personalEmail.length > 254) {
+    throw new BadRequestException('Revisa el correo.');
+  }
+  const address = input.address.trim().replace(/\s+/g, ' ');
+  if (address.length < 5 || address.length > 240 || /[<>]/u.test(address)) throw new BadRequestException('Revisa la dirección.');
+  return { documentNumber, personalEmail, address };
+};
+
 @Injectable()
 export class AccountProfileService {
   constructor(
@@ -150,6 +168,26 @@ export class AccountProfileService {
         personalEmail: draft.personalEmail,
         address: draft.address,
       },
+    });
+  }
+
+  async updatePayer(userId: string, input: PayerDetailsUpdate): Promise<AccountProfileView> {
+    const draft = normalizePayerDetails(input);
+    const user = await this.find(userId);
+    try {
+      await this.prisma.userProfile.update({
+        where: { userId },
+        data: { documentType: IdentityDocumentType.DNI, documentNumber: draft.documentNumber, personalEmail: draft.personalEmail, address: draft.address },
+      });
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : '';
+      if (code === 'P2002') throw new ConflictException('Ese DNI ya está registrado.');
+      throw error;
+    }
+    await this.audit?.recordFor(userId, 'Sesión', 'Actualizó los datos para el pago.');
+    return this.present({
+      ...user,
+      profile: { ...user.profile, documentType: IdentityDocumentType.DNI, documentNumber: draft.documentNumber, personalEmail: draft.personalEmail, address: draft.address },
     });
   }
 
