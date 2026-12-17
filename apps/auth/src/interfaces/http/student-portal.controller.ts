@@ -157,7 +157,8 @@ export class StudentPortalController {
       tariffCode: /intens/iu.test(studyType) ? 'INTENSIVE' : 'REGULAR',
     });
     if (!isRecord(payment) || typeof payment['id'] !== 'string') throw new ServiceUnavailableException();
-    const checkout = await this.tryCheckout(user.id, payment['id'], request);
+    const opened = await this.tryCheckout(user.id, payment['id'], request);
+    const checkout = opened.checkout;
     const enrollment = await this.enrollment('POST', '/api/v1/internal/enrollment', {
       studentUserId: user.id,
       groupId: snapshot['id'],
@@ -174,7 +175,15 @@ export class StudentPortalController {
       paymentId: payment['id'],
       maxStudents,
     });
-    return { enrollment, payment, checkout, notice: checkout ? 'Continúa en la pasarela para completar el pago.' : 'Se registró la solicitud. El cobro queda pendiente de la pasarela de pago.' };
+    return {
+      enrollment,
+      payment,
+      checkout,
+      checkoutError: opened.error,
+      notice: checkout
+        ? 'Continúa en la pasarela para completar el pago.'
+        : opened.error ?? 'La matrícula quedó pendiente de pago. Puedes pagarla en esta pantalla, en Historial de matrículas o en Historial de pagos.',
+    };
   }
 
   @Post('groups/:id/wait')
@@ -225,7 +234,8 @@ export class StudentPortalController {
       tariffCode: 'PROFICIENCY',
     });
     if (!isRecord(payment) || typeof payment['id'] !== 'string') throw new ServiceUnavailableException();
-    const checkout = await this.tryCheckout(user.id, payment['id'], request);
+    const opened = await this.tryCheckout(user.id, payment['id'], request);
+    const checkout = opened.checkout;
     const exam = await this.enrollment('POST', '/api/v1/internal/enrollment/exams', {
       studentUserId: user.id,
       language,
@@ -240,7 +250,10 @@ export class StudentPortalController {
       payment,
       student: { documentNumber: profile.documentNumber, name: `${profile.firstName} ${profile.paternalLastName} ${profile.maternalLastName}`.trim() },
       checkout,
-      notice: checkout ? 'Continúa en la pasarela para completar el pago.' : 'Se registró la solicitud. El cobro queda pendiente de la pasarela de pago.',
+      checkoutError: opened.error,
+      notice: checkout
+        ? 'Continúa en la pasarela para completar el pago.'
+        : opened.error ?? 'El examen quedó pendiente de pago. Puedes pagarlo en Historial de pagos.',
     };
   }
 
@@ -277,22 +290,28 @@ export class StudentPortalController {
     return reply.status(303).redirect(target);
   }
 
-  private async tryCheckout(userId: string, paymentId: string, request: FastifyRequest) {
+  private async tryCheckout(userId: string, paymentId: string, request: FastifyRequest): Promise<{ readonly checkout: Record<string, unknown> | null; readonly error: string | null }> {
     try {
-      return await this.openCheckout(userId, paymentId, request);
-    } catch {
-      return null;
+      const checkout = await this.openCheckout(userId, paymentId, request);
+      return { checkout: isRecord(checkout) ? checkout : null, error: null };
+    } catch (error) {
+      const response = error instanceof HttpException ? error.getResponse() : '';
+      const message = typeof response === 'string' ? response : isRecord(response) && typeof response['message'] === 'string' ? response['message'] : '';
+      return { checkout: null, error: /^[^<>]{1,160}$/u.test(message) ? message : 'La pasarela de pago no está disponible.' };
     }
   }
 
   private async openCheckout(userId: string, paymentId: string, request: FastifyRequest) {
     const profile = await this.profiles.get(userId);
+    const contact = await this.profiles.payerContact(userId);
     const session = await this.payments('POST', `/api/v1/internal/payments/students/${paymentId}/checkout`, {
       studentUserId: userId,
       email: profile.email,
       documentNumber: profile.documentNumber,
       address: profile.address,
       clientIp: this.clientIp(request),
+      phone: contact.mobile,
+      registeredOn: contact.registeredOn,
     });
     if (!isRecord(session) || session['alreadyPaid'] === true) return session;
     const purchase = session['purchaseNumber'];
@@ -372,7 +391,7 @@ export class StudentPortalController {
       throw new ServiceUnavailableException();
     }
     if (!response.ok) {
-      if ([400, 404, 409].includes(response.status)) throw new HttpException(await this.safeMessage(response), response.status);
+      if ([400, 404, 409, 503].includes(response.status)) throw new HttpException(await this.safeMessage(response), response.status);
       throw new ServiceUnavailableException();
     }
     return response.status === 204 ? undefined : await response.json();

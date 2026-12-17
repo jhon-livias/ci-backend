@@ -78,6 +78,11 @@ model StudentPayment {
   invoiceError         String?              @db.VarChar(160)
   confirmedAt          DateTime?
   enrollmentNotifiedAt DateTime?
+  gatewayResult        String               @default("") @db.VarChar(16)
+  gatewayCard          String               @default("") @db.VarChar(64)
+  gatewayCurrency      String               @default("") @db.VarChar(3)
+  gatewayTransactionAt String               @default("") @db.VarChar(32)
+  gatewayDeclineReason String               @default("") @db.VarChar(160)
   createdAt            DateTime             @default(now())
 
   @@index([studentUserId, createdAt])

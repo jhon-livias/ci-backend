@@ -14,6 +14,11 @@ export const presentStudentPayment = (row: {
   invoiceSeries: string | null;
   invoiceNumber: number | null;
   invoicePdfUrl: string | null;
+  gatewayResult: string;
+  gatewayCard: string;
+  gatewayCurrency: string;
+  gatewayTransactionAt: string;
+  gatewayDeclineReason: string;
 }) => ({
   id: row.id,
   correlative: row.correlative,
@@ -29,4 +34,15 @@ export const presentStudentPayment = (row: {
   invoiceSeries: row.invoiceSeries,
   invoiceNumber: row.invoiceNumber,
   invoicePdfUrl: row.invoicePdfUrl && row.invoicePdfUrl.startsWith('https://') ? row.invoicePdfUrl : null,
+  receipt: row.gatewayResult === 'AUTHORIZED' || row.gatewayResult === 'DENIED'
+    ? {
+      outcome: row.gatewayResult === 'AUTHORIZED' ? 'APPROVED' as const : 'DENIED' as const,
+      purchaseNumber: row.purchaseNumber,
+      card: row.gatewayCard,
+      amount: formatSoles(row.amountCents),
+      currency: row.gatewayCurrency || 'PEN',
+      transactionAt: row.gatewayTransactionAt,
+      declineReason: row.gatewayDeclineReason,
+    }
+    : null,
 });

@@ -4,10 +4,12 @@ import { internalSecretForUpstream } from '../../../../../libs/common/src/intern
 import { formatSoles } from '../../../../../libs/contracts/src/payment-catalog.js';
 import { limaCalendar } from '../../../../../libs/contracts/src/lima-calendar.js';
 import { NiubizGateway } from '../infrastructure/niubiz/niubiz-gateway.js';
+import { registeredDays } from '../infrastructure/niubiz/niubiz-payload.js';
 import { NubefactInvoicing } from '../infrastructure/nubefact/nubefact-invoicing.js';
 import { PaymentsPrismaService } from '../infrastructure/persistence/payments-prisma.service.js';
 import { InvoiceStatus, StudentPaymentStatus } from '../infrastructure/persistence/generated/client.js';
 import { presentStudentPayment } from './present-student-payment.js';
+import { nextPurchaseNumber } from './purchase-number.js';
 
 const DNI = /^\d{8}$/u;
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,80}$/u;
@@ -23,7 +25,15 @@ export class PaymentCheckoutService {
     private readonly nubefact: NubefactInvoicing,
   ) {}
 
-  async start(id: string, input: { readonly studentUserId: string; readonly email: string; readonly documentNumber: string; readonly address: string; readonly clientIp: string }) {
+  async start(id: string, input: {
+    readonly studentUserId: string;
+    readonly email: string;
+    readonly documentNumber: string;
+    readonly address: string;
+    readonly clientIp: string;
+    readonly phone: string;
+    readonly registeredOn: string;
+  }) {
     if (!DNI.test(input.documentNumber) || !EMAIL.test(input.email) || !ADDRESS.test(input.address.trim()) || !IP.test(input.clientIp)) {
       throw new BadRequestException('Completa tu DNI, correo y dirección antes de pagar.');
     }
@@ -31,9 +41,21 @@ export class PaymentCheckoutService {
     if (payment.status === StudentPaymentStatus.CONFIRMED) return { alreadyPaid: true as const, payment: presentStudentPayment(payment) };
     if (payment.status !== StudentPaymentStatus.PENDING) throw new ConflictException('Este pago ya no se puede retomar.');
     if (!this.niubiz.configured()) throw new ServiceUnavailableException('La pasarela de pago no está configurada.');
+    const purchaseNumber = await nextPurchaseNumber(this.db);
+    const address = input.address.trim();
     await this.db.studentPayment.update({
       where: { id },
-      data: { buyerDocument: input.documentNumber, buyerEmail: input.email, buyerAddress: input.address.trim() },
+      data: {
+        buyerDocument: input.documentNumber,
+        buyerEmail: input.email,
+        buyerAddress: address,
+        purchaseNumber,
+        gatewayResult: '',
+        gatewayCard: '',
+        gatewayCurrency: '',
+        gatewayTransactionAt: '',
+        gatewayDeclineReason: '',
+      },
     });
     let sessionKey = '';
     try {
@@ -42,6 +64,9 @@ export class PaymentCheckoutService {
         clientIp: input.clientIp,
         email: input.email,
         documentNumber: input.documentNumber,
+        address,
+        phone: input.phone,
+        registeredDays: registeredDays(input.registeredOn, limaCalendar().date),
       });
     } catch {
       throw new ServiceUnavailableException('La pasarela de pago no respondió.');
@@ -50,7 +75,7 @@ export class PaymentCheckoutService {
       alreadyPaid: false as const,
       sessionKey,
       merchantId: this.niubiz.merchantId(),
-      purchaseNumber: payment.purchaseNumber,
+      purchaseNumber,
       amount: formatSoles(payment.amountCents),
       scriptUrl: this.niubiz.scriptUrl(),
     };
@@ -62,28 +87,44 @@ export class PaymentCheckoutService {
     if (!payment) throw new NotFoundException();
     if (payment.status === StudentPaymentStatus.CONFIRMED) return presentStudentPayment(payment);
     if (payment.status !== StudentPaymentStatus.PENDING) throw new ConflictException('Este pago ya no admite confirmación.');
+    let decision;
     try {
-      await this.niubiz.authorize({
+      decision = await this.niubiz.authorize({
         tokenId: transactionToken,
         purchaseNumber,
         amountCents: payment.amountCents,
         amount: formatSoles(payment.amountCents),
       });
     } catch {
-      await this.db.paymentIncident.create({
+      await this.recordIncident(payment.studentName, payment.detail, 'La pasarela no respondió.');
+      throw new BadRequestException('La pasarela no autorizó el pago.');
+    }
+    if (!decision.authorized) {
+      const reason = decision.receipt.actionDescription || 'Pago rechazado por la pasarela';
+      await this.db.studentPayment.updateMany({
+        where: { id: payment.id, status: StudentPaymentStatus.PENDING },
         data: {
-          occurredAt: new Date(),
-          studentName: payment.studentName,
-          concept: payment.detail,
-          error: 'Pago rechazado por la pasarela',
-          status: 'PENDING',
+          gatewayResult: 'DENIED',
+          gatewayCard: '',
+          gatewayCurrency: decision.receipt.currency,
+          gatewayTransactionAt: decision.receipt.transactionDate,
+          gatewayDeclineReason: reason,
         },
       });
+      await this.recordIncident(payment.studentName, payment.detail, reason);
       throw new BadRequestException('La pasarela no autorizó el pago.');
     }
     const updated = await this.db.studentPayment.updateMany({
       where: { id: payment.id, status: StudentPaymentStatus.PENDING },
-      data: { status: StudentPaymentStatus.CONFIRMED, confirmedAt: new Date() },
+      data: {
+        status: StudentPaymentStatus.CONFIRMED,
+        confirmedAt: new Date(),
+        gatewayResult: 'AUTHORIZED',
+        gatewayCard: decision.receipt.card,
+        gatewayCurrency: decision.receipt.currency,
+        gatewayTransactionAt: decision.receipt.transactionDate,
+        gatewayDeclineReason: '',
+      },
     });
     if (updated.count === 0) {
       const current = await this.db.studentPayment.findUnique({ where: { id: payment.id } });
@@ -102,6 +143,12 @@ export class PaymentCheckoutService {
     const current = await this.db.studentPayment.findUnique({ where: { id } });
     if (!current) throw new NotFoundException();
     return presentStudentPayment(current);
+  }
+
+  private async recordIncident(studentName: string, concept: string, error: string): Promise<void> {
+    await this.db.paymentIncident.create({
+      data: { occurredAt: new Date(), studentName, concept, error: error.slice(0, 160), status: 'PENDING' },
+    });
   }
 
   private async owned(id: string, studentUserId: string) {

@@ -4,6 +4,7 @@ import { limaCalendar } from '../../../../../libs/contracts/src/lima-calendar.js
 import { PaymentsPrismaService } from '../infrastructure/persistence/payments-prisma.service.js';
 import { StudentPaymentConcept, StudentPaymentStatus } from '../infrastructure/persistence/generated/client.js';
 import { presentStudentPayment } from './present-student-payment.js';
+import { nextPurchaseNumber } from './purchase-number.js';
 
 @Injectable()
 export class StudentPaymentsService {
@@ -30,11 +31,7 @@ export class StudentPaymentsService {
     const tariff = await this.db.enrollmentTariff.findUnique({ where: { code: input.tariffCode }, select: { code: true, amountCents: true } });
     if (!tariff) throw new NotFoundException('No hay una tarifa configurada para ese concepto.');
     const correlative = await this.nextCorrelative();
-    const counter = await this.db.purchaseCounter.upsert({
-      where: { id: 'purchase' },
-      create: { id: 'purchase', value: 1 },
-      update: { value: { increment: 1 } },
-    });
+    const purchaseNumber = await nextPurchaseNumber(this.db);
     const created = await this.db.studentPayment.create({
       data: {
         studentUserId: input.studentUserId,
@@ -44,7 +41,7 @@ export class StudentPaymentsService {
         amountCents: tariff.amountCents,
         tariffCode: tariff.code,
         correlative,
-        purchaseNumber: String(counter.value).padStart(6, '0'),
+        purchaseNumber,
         status: StudentPaymentStatus.PENDING,
       },
     });

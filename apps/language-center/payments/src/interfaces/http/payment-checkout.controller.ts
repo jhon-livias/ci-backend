@@ -23,6 +23,14 @@ class CheckoutDto {
   @IsString()
   @MaxLength(64)
   clientIp!: string;
+
+  @IsString()
+  @MaxLength(20)
+  phone!: string;
+
+  @IsString()
+  @MaxLength(10)
+  registeredOn!: string;
 }
 
 class AuthorizeDto {

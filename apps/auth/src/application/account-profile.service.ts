@@ -97,6 +97,18 @@ export class AccountProfileService {
     return this.present(user);
   }
 
+  async payerContact(userId: string): Promise<{ readonly mobile: string; readonly registeredOn: string }> {
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, deletedAt: null },
+      select: { createdAt: true, profile: { select: { mobile: true } } },
+    });
+    if (!user) throw new NotFoundException();
+    return {
+      mobile: user.profile?.mobile ?? '',
+      registeredOn: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima' }).format(user.createdAt),
+    };
+  }
+
   async updateMobile(userId: string, mobileCountry: string, mobile: string): Promise<AccountProfileView> {
     if (!COUNTRIES.has(mobileCountry) || !/^\d{6,15}$/.test(mobile)) {
       throw new BadRequestException('Revisa el número de contacto.');
